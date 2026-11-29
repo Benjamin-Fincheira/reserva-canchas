@@ -7,6 +7,10 @@ import { Carrito } from "./Componentes/Carrito";
 import { CalendarioReserva } from "./Componentes/CalendarioReserva";
 import './index.css';
 
+// URLs de la API de Django REST Framework
+const API_CANCHAS = "http://localhost:8000/api/canchas/"; 
+const API_RESERVAS = "http://localhost:8000/api/reservas/";
+
 // 1. Canchas registradas
 const datosIniciales = [
   {
@@ -95,36 +99,81 @@ export function App() {
   const [canchaModal, setCanchaModal] = useState(null);
   const [canchaAReservar, setCanchaAReservar] = useState(null);
   const [reservas, setReservas] = useState([]);
-
-  const [reservasPagadas, setReservasPagadas] = useState(() => {
-    const guardadas = localStorage.getItem("reservas_pagadas_sportsreserve");//toma reservas del localstorage
-    if (guardadas) {
-      try {
-        const parsed = JSON.parse(guardadas);//convierte texto de formatoJSON a un arreglo/objeto 
-        if (parsed && parsed.length > 0 && parsed[0].fechaClave) return parsed;//valida que no sea un arreglo vacio y el primer elemento sea de la propiedad fechaClave
-      } catch (e) {
-        console.error("Error al parsear reservas guardadas", e);
-      }
-    }
-    return obtenerReservasBaseDinamicas();
-  });
-
   const [verCarrito, setVerCarrito] = useState(false);//comienza cerrado el carrito
+  const [errorApi, setErrorApi] = useState("");
+  const [reservasPagadas, setReservasPagadas] = useState([]);
+  
+  // 1. PETICIÓN GET: Obtener canchas desde la base de datos de Django
+  const obtenerCanchas = async () => {
+    try {
+      const respuesta = await fetch(API_CANCHAS);
+      if (!respuesta.ok) throw new Error("Error al conectar con la API de Django");
+      const datos = await respuesta.json();
+      setCanchas(datos);
+      setErrorApi("");
+    } catch (error) {
+      console.error("Error cargando canchas:", error);
+      setErrorApi("No se pudo conectar con el servidor Django.");
+    }
+  };
+
+  // 2. PETICIÓN GET: Obtener reservas registradas en Django
+  const obtenerReservas = async () => {
+    try {
+      const respuesta = await fetch(API_RESERVAS);
+      if (!respuesta.ok) return;
+      const datos = await respuesta.json();
+      setReservasPagadas(datos);
+    } catch (error) {
+      console.error("Error cargando reservas:", error);
+    }
+  };
+
   useEffect(() => {
-    localStorage.setItem("reservas_pagadas_sportsreserve", JSON.stringify(reservasPagadas));//convierte arreglo en texto en formato JSON para luego guardarlo en localStorage
-  }, [reservasPagadas]);
+    obtenerCanchas();
+    obtenerReservas();
+  }, []);
+
   const agregarReserva = (reservaCompleta) => {
     setReservas((prev) => [...prev, reservaCompleta]);//reservas anteriores+nueva
   };
   const eliminarReserva = (indexAEliminar) => {
     setReservas((prev) => prev.filter((_, index) => index !== indexAEliminar));//conserva todos menos el eliminado
   };
-  const finalizarReserva = () => {
+
+  const finalizarReserva = async () => {
     if (reservas.length === 0) return;
-    setReservasPagadas((prev) => [...prev, ...reservas]);
-    alert("¡Pago realizado y reserva confirmada con éxito!");
+    try {
+      for (const item of reservas) {
+        const payload = {
+          cancha: item.canchaId || item.id,
+          cliente: 1, // ID del cliente registrado en Django
+          fechaClave: item.fechaClave,
+          hora: item.hora,
+        };
+  
+  const respuesta = await fetch(API_RESERVAS, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+    });
+
+    if (!respuesta.ok) {
+      const errorData = await respuesta.json();
+      alert('Error al guardar reserva: ${JSON.stringify(errorData)}');
+      return;
+    }
+  }
+    alert("¡Pago realizado y reserva guardada en la base de datos de Django con éxito!");
     setReservas([]);
     setVerCarrito(false);
+    obtenerReservas(); // Refrescar lista de reservas desde Django
+    } catch (error) {
+      console.error("Error al procesar reserva:", error);
+      alert("Ocurrió un error al enviar los datos al servidor.");
+    }
   };
 
   const canchasFiltradas = canchas.filter((cancha) => {
